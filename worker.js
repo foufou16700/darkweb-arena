@@ -16,10 +16,19 @@ export default {
       return env.ROOMS.get(env.ROOMS.idFromName(room)).fetch(req);
     }
     if (path === "/coins" && req.method === "POST") {
-      const { token, gift, code } = await req.json().catch(() => ({}));
+      const { token, gift, code, to, amount } = await req.json().catch(() => ({}));
       const me = await fetch("https://api.minepi.com/v2/me", { headers: { Authorization: `Bearer ${token}` } });
       if (!me.ok) return json({ error: "login" }, 401);
-      const { uid } = await me.json();
+      const { uid, username } = await me.json();
+      if (username) await wallet(env, "name:" + username.toLowerCase(), { setUid: uid });
+      if (to !== undefined) {
+        const n = Math.floor(+amount);
+        const friend = await (await wallet(env, "name:" + String(to).trim().toLowerCase(), { lookup: true })).json();
+        if (!friend.uid || friend.uid === uid || !(n >= 1 && n <= 1000)) return json({ error: "bad transfer" }, 400);
+        const sent = await wallet(env, uid, { spend: n });
+        if (sent.ok) await wallet(env, friend.uid, { add: n });
+        return sent;
+      }
       const secret = env.ACCESS_CODE || "";
       if (code !== undefined && !(secret && String(code).trim() === secret)) return json({ error: "code" }, 403);
       return wallet(env, uid, { gift, grant: code !== undefined });
@@ -67,9 +76,13 @@ export class Room {
 
   async fetch(req) {
     if (new URL(req.url).pathname === "/wallet") {
-      const { paymentId, gift, grant } = await req.json();
+      const { paymentId, gift, grant, setUid, lookup, spend, add } = await req.json();
+      if (setUid) await this.ctx.storage.put("uid", setUid);
+      if (setUid || lookup) return json({ uid: await this.ctx.storage.get("uid") });
       const w = (await this.ctx.storage.get("wallet")) || { coins: 0, gifts: [], paid: [] };
       if (paymentId && !w.paid.includes(paymentId)) { w.coins += 30; w.paid.push(paymentId); }
+      if (spend) { if (w.coins < spend) return json({ error: "no coins" }, 400); w.coins -= spend; }
+      if (add) w.coins += add;
       if (grant && !w.vip) { w.coins += 1000; w.vip = true; }
       if (Number.isInteger(gift) && gift >= 0 && gift < 30) {
         const price = (gift + 1) * 3;
