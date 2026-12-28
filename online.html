@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DarkWeb Arena | شطرنج أونلاين</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:Tahoma,sans-serif}
+body{background:#0f3d2e;color:#f4f0ff;padding:14px;max-width:460px;margin:auto;line-height:1.6}
+button,input{border:0;border-radius:8px;padding:10px;font-size:1rem}
+button{background:#ffc247;color:#1c1440;font-weight:bold}
+a{color:#ffc247}
+.row{display:flex;gap:8px;margin:8px 0}.row input{flex:1;min-width:0}
+#board{display:grid;grid-template-columns:repeat(8,1fr);direction:ltr}
+#board button{aspect-ratio:1;padding:0;border-radius:0;font-size:min(9vw,40px);line-height:1;background:#4f8a5b}
+#board button.l{background:#e8f0d8}#board button.s{background:#ffc247}
+#board button.w{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000}#board button.b{color:#111}
+#log{height:130px;overflow:auto;background:#0a2a20;border-radius:8px;padding:8px;margin-top:8px}
+</style>
+</head>
+<body>
+<a href="/">← الألعاب</a>
+<h2>♞ شطرنج أونلاين</h2>
+<div class="row"><input id="name" placeholder="اسمك" maxlength="20"></div>
+<div class="row"><input id="room" placeholder="رمز الغرفة" maxlength="12"><button id="join">دخول</button></div>
+<p id="st">اكتب رمزاً وأرسله لصديقك ليدخل به</p>
+<div id="board"></div>
+<div class="row"><button id="new">مباراة جديدة</button></div>
+<div id="log"></div>
+<div class="row"><input id="text" placeholder="رسالة" maxlength="200"><button id="send">إرسال</button></div>
+<script>
+const $=id=>document.getElementById(id), G={p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
+let ws, game=new Chess(), me='', sel=null;
+let pid;try{pid=localStorage.getItem('pid')}catch(e){}
+if(!pid){pid=Math.random().toString(36).slice(2);try{localStorage.setItem('pid',pid)}catch(e){}}
+function draw(){
+ const box=$('board');box.innerHTML='';
+ const rows=game.board().map((r,i)=>r.map((p,f)=>({p,sq:'abcdefgh'[f]+(8-i),light:(i+f)%2===0})));
+ let cells=rows.flat();if(me==='b')cells.reverse();
+ cells.forEach(c=>{const b=document.createElement('button');b.textContent=c.p?G[c.p.type]+'\uFE0E':'';b.className=(c.light?'l ':'')+(c.p?c.p.color:'')+(c.sq===sel?' s':'');b.onclick=()=>tap(c.sq);box.appendChild(b)});
+}
+function status(){
+ if(!ws||ws.readyState!==1)return;
+ const who=me==='w'?'أنت الأبيض':me==='b'?'أنت الأسود':'أنت متفرج';
+ $('st').textContent=who+' • '+(game.in_checkmate()?'كش مات':game.game_over()?'تعادل':game.turn()===me?'دورك':'دور الخصم');
+}
+function tap(sq){
+ if(!ws||ws.readyState!==1||game.turn()!==me)return;
+ if(sel&&game.move({from:sel,to:sq,promotion:'q'})){ws.send(JSON.stringify({t:'move',from:sel,to:sq,n:game.history().length-1}));sel=null}
+ else{const p=game.get(sq);sel=p&&p.color===me?sq:null}
+ draw();status();
+}
+function line(t){const d=document.createElement('div');d.textContent=t;$('log').appendChild(d);$('log').scrollTop=1e6}
+$('join').onclick=()=>{
+ const room=$('room').value.trim().toLowerCase();
+ if(!/^[a-z0-9]{3,12}$/.test(room))return $('st').textContent='الرمز: 3 إلى 12 حرفاً إنجليزياً أو رقماً';
+ if(ws){ws.onclose=null;ws.close()}
+ $('log').innerHTML='';
+ ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?'+new URLSearchParams({room,pid,name:$('name').value||'لاعب'}));
+ ws.onmessage=e=>{
+  const m=JSON.parse(e.data);
+  if(m.t==='chat')return line(m.name+': '+m.text);
+  me=m.you;game=new Chess();m.moves.forEach(x=>game.move({from:x.from,to:x.to,promotion:'q'}));sel=null;draw();status();
+ };
+ ws.onclose=()=>$('st').textContent='انقطع الاتصال، اضغط دخول من جديد';
+};
+$('send').onclick=()=>{const text=$('text').value.trim();if(text&&ws&&ws.readyState===1){ws.send(JSON.stringify({t:'chat',text}));$('text').value=''}};
+$('new').onclick=()=>{if(ws&&ws.readyState===1&&(me==='w'||me==='b'))ws.send(JSON.stringify({t:'new'}))};
+draw();
+</script>
+</body>
+</html>
