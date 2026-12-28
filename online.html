@@ -64,27 +64,70 @@ function status(){
 function tap(sq){
  if(!ws||ws.readyState!==1||game.turn()!==me)return;
  if(sel&&game.move({from:sel,to:sq,promotion:'q'})){ws.send(JSON.stringify({t:'move',from:sel,to:sq,n:game.history().length-1}));sel=null}
- else{const p=game.get(sq);sel=p&&p.color===me?sq:null;if(sel)AppSounds.click()}
+ else{const p=game.get(sq);sel=p&&p.color===me?sq:null}
  draw();status();
 }
-let ac, seen=0;
-function tone(f,d,type,at){if(!ac)return;const o=ac.createOscillator(),v=ac.createGain(),t=ac.currentTime+(at||0);o.type=type;o.frequency.value=f;v.gain.setValueAtTime(.35,t);v.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(v);v.connect(ac.destination);o.start(t);o.stop(t+d)}
-function knock(){tone(180,.09,'triangle');tone(420,.04,'square')}
+let ac, seen=0, introPlayed=false;
+function ensureAudio(){
+ ac=ac||new(window.AudioContext||window.webkitAudioContext)();
+ if(ac.state==='suspended')ac.resume().catch(()=>{});
+}
+function wood(freq,dur,vol,at){
+ if(!ac)return;
+ const t=ac.currentTime+(at||0);
+ const o=ac.createOscillator(), flt=ac.createBiquadFilter(), g=ac.createGain();
+ o.type='triangle';
+ o.frequency.setValueAtTime(freq,t);
+ o.frequency.exponentialRampToValueAtTime(Math.max(55,freq*.62),t+dur);
+ flt.type='lowpass';
+ flt.frequency.setValueAtTime(Math.min(1800,freq*2.6),t);
+ g.gain.setValueAtTime(.0008,t);
+ g.gain.linearRampToValueAtTime(vol,t+.025);
+ g.gain.exponentialRampToValueAtTime(.0008,t+dur);
+ o.connect(flt);flt.connect(g);g.connect(ac.destination);
+ o.start(t);o.stop(t+dur+.04);
+}
+function introGrand(){
+ ensureAudio();
+ if(introPlayed||!ac)return;
+ introPlayed=true;
+ const t=ac.currentTime;
+ const notes=[
+  {f:146.83,at:0,d:1.48,v:.11,type:'sine'},     // D3 عميق
+  {f:220.00,at:.08,d:1.40,v:.085,type:'triangle'},// A3
+  {f:293.66,at:.22,d:1.25,v:.075,type:'sine'},    // D4
+  {f:349.23,at:.45,d:1.02,v:.065,type:'sine'},    // F4 (توتر راقٍ)
+  {f:440.00,at:.72,d:.78,v:.06,type:'triangle'}   // A4 ختام هادئ
+ ];
+ notes.forEach(n=>{
+  const o=ac.createOscillator(), flt=ac.createBiquadFilter(), g=ac.createGain();
+  o.type=n.type;
+  o.frequency.setValueAtTime(n.f,t+n.at);
+  flt.type='lowpass';
+  flt.frequency.setValueAtTime(1200,t+n.at);
+  g.gain.setValueAtTime(.0005,t+n.at);
+  g.gain.linearRampToValueAtTime(n.v,t+n.at+.14);
+  g.gain.exponentialRampToValueAtTime(.0005,t+n.at+n.d);
+  o.connect(flt);flt.connect(g);g.connect(ac.destination);
+  o.start(t+n.at);o.stop(t+n.at+n.d+.05);
+ });
+}
+function knock(){wood(185,.075,.24,0);wood(290,.035,.09,.012)}
 const AppSounds={
- click(){if(!ac)return;tone(600,.06,'sine',0)},
- success(){if(!ac)return;[523.25,659.25,783.99].forEach((f,i)=>tone(f,.25,'triangle',i*.08))},
- error(){if(!ac)return;tone(220,.25,'sawtooth',0)},
- notify(){if(!ac)return;tone(880,.35,'sine',0)}
+ success(){wood(293.66,.22,.16,0);wood(369.99,.26,.16,.14);wood(440,.45,.18,.28)},
+ settle(){wood(174.61,.35,.14,0);wood(130.81,.55,.14,.22)}, // وقار/نهاية محايدة بدل صوت الخسارة الحاد
+ capture(){wood(220,.085,.22,0);wood(135,.11,.16,.035)}
 };
 function board(v){$('board').className=('')+v;$('bc').value=v;try{localStorage.setItem('bc',v)}catch(e){}}
 $('bc').onchange=e=>board(e.target.value);
 let bc='brown';try{bc=localStorage.getItem('bc')||bc}catch(e){}
 board(bc);
 function line(t){const d=document.createElement('div');d.textContent=t;$('log').appendChild(d);$('log').scrollTop=1e6}
+document.addEventListener('pointerdown',()=>introGrand(),{once:true});
 $('join').onclick=()=>{
  room=$('room').value.trim().toLowerCase();
- if(!/^[a-z0-9]{3,12}$/.test(room)){AppSounds.error();return $('st').textContent='Code: 3 to 12 letters or digits'}
- ac=ac||new(window.AudioContext||window.webkitAudioContext)();[392,523,659].forEach((f,i)=>tone(f,.4,'sine',i*.18));seen=-1;
+ if(!/^[a-z0-9]{3,12}$/.test(room)){ensureAudio();AppSounds.settle();return $('st').textContent='Code: 3 to 12 letters or digits'}
+ introGrand();seen=-1;
  if(ws){ws.onclose=null;ws.close()}
  $('log').innerHTML='';players={};
  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?'+new URLSearchParams({room,pid,name:$('name').value||'Player'}));
@@ -92,15 +135,29 @@ $('join').onclick=()=>{
  ws.onmessage=e=>{
   const m=JSON.parse(e.data);
   if(m.t==='players'){players=m.p;return showPlayers()}
-  if(m.t==='chat'){AppSounds.notify();return line(m.name+': '+m.text)}
-  me=m.you;game=new Chess();m.moves.forEach(x=>game.move({from:x.from,to:x.to,promotion:'q'}));if(seen>=0&&m.moves.length>seen){knock();const last=game.history({verbose:true}).pop();if(game.in_checkmate())AppSounds.success();else if(last&&last.captured)AppSounds.notify();else AppSounds.click()}seen=m.moves.length;sel=null;draw();status();rate();
+  if(m.t==='chat')return line(m.name+': '+m.text);
+  me=m.you;game=new Chess();m.moves.forEach(x=>game.move({from:x.from,to:x.to,promotion:'q'}));
+  if(seen>=0&&m.moves.length>seen){
+   const last=game.history({verbose:true}).pop();
+   if(game.in_checkmate()){
+    if(game.turn()===me)AppSounds.settle();
+    else AppSounds.success();
+   }else if(game.game_over()){
+    AppSounds.settle();
+   }else if(last&&last.captured){
+    AppSounds.capture();
+   }else{
+    knock();
+   }
+  }
+  seen=m.moves.length;sel=null;draw();status();rate();
  };
  ws.onclose=()=>$('st').textContent='Disconnected, press Join again';
 };
 $('send').onclick=()=>{const text=$('text').value.trim();if(text&&ws&&ws.readyState===1){ws.send(JSON.stringify({t:'chat',text}));$('text').value=''}};
 $('new').onclick=()=>{if(ws&&ws.readyState===1&&(me==='w'||me==='b'))ws.send(JSON.stringify({t:'new'}))};
 draw();
-['😀','😂','😎','🤔','😮','😢','👏','👍','🔥','🏆','♟️','❤️'].forEach(e=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>$('text').value+=e;$('emo').appendChild(b)});
+['😀','😂','😎','🤔','😮','👏','👍','🔥','🏆','♟️','❤️'].forEach(e=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>$('text').value+=e;$('emo').appendChild(b)});
 if(window!==window.top)document.querySelector('a').hidden=true;
 </script>
 </body>
