@@ -15,6 +15,15 @@ export default {
         return json({ error: "bad request" }, 400);
       return env.ROOMS.get(env.ROOMS.idFromName(room)).fetch(req);
     }
+    if (path === "/coins" && req.method === "POST") {
+      const { token, gift, code } = await req.json().catch(() => ({}));
+      const me = await fetch("https://api.minepi.com/v2/me", { headers: { Authorization: `Bearer ${token}` } });
+      if (!me.ok) return json({ error: "login" }, 401);
+      const { uid } = await me.json();
+      const secret = env.ACCESS_CODE || "";
+      if (code !== undefined && !(secret && String(code).trim() === secret)) return json({ error: "code" }, 403);
+      return wallet(env, uid, { gift, grant: code !== undefined });
+    }
     if (req.method === "GET" && path === "/online")
       return new Response(online, { headers: { "content-type": "text/html; charset=utf-8" } });
     if (req.method === "GET") {
@@ -33,7 +42,7 @@ export default {
     const found = await fetch(API + paymentId, { headers });
     if (!found.ok) return json({ error: "payment not found" }, 400);
     const p = await found.json();
-    if (p.amount !== 0.1 || p.metadata?.item !== "pro" || p.direction !== "user_to_app")
+    if (p.amount !== { pro: 0.1, coins: 5 }[p.metadata?.item] || p.direction !== "user_to_app")
       return json({ error: "wrong payment" }, 400);
 
     const step = path.slice(1);
@@ -42,14 +51,34 @@ export default {
       headers,
       body: step === "complete" ? JSON.stringify({ txid }) : undefined,
     });
-    return json(await r.json(), r.status);
+    const out = await r.json();
+    const done = step === "complete" && (r.ok || p.status?.developer_completed);
+    if (done && p.metadata.item === "coins") await wallet(env, p.user_uid, { paymentId });
+    return json(out, done ? 200 : r.status);
   },
 };
+
+const wallet = (env, uid, body) =>
+  env.ROOMS.get(env.ROOMS.idFromName("coins:" + uid))
+    .fetch("https://do/wallet", { method: "POST", body: JSON.stringify(body) });
 
 export class Room {
   constructor(ctx) { this.ctx = ctx; }
 
   async fetch(req) {
+    if (new URL(req.url).pathname === "/wallet") {
+      const { paymentId, gift, grant } = await req.json();
+      const w = (await this.ctx.storage.get("wallet")) || { coins: 0, gifts: [], paid: [] };
+      if (paymentId && !w.paid.includes(paymentId)) { w.coins += 30; w.paid.push(paymentId); }
+      if (grant && !w.vip) { w.coins += 1000; w.vip = true; }
+      if (Number.isInteger(gift) && gift >= 0 && gift < 30) {
+        const price = (gift + 1) * 3;
+        if (w.coins < price) return json({ error: "no coins" }, 400);
+        w.coins -= price; w.gifts.push(gift);
+      }
+      await this.ctx.storage.put("wallet", w);
+      return json({ coins: w.coins, gifts: w.gifts, pro: !!w.vip || w.paid.length > 0 });
+    }
     const q = new URL(req.url).searchParams;
     const pid = (q.get("pid") || "").slice(0, 40);
     const players = (await this.ctx.storage.get("players")) || [];
@@ -68,10 +97,24 @@ export class Room {
   }
 
   async webSocketMessage(ws, raw) {
-    if (typeof raw !== "string" || raw.length > 1000) return;
+    if (typeof raw !== "string" || raw.length > 40000) return;
     let m;
     try { m = JSON.parse(raw); } catch { return; }
     const who = ws.deserializeAttachment();
+    if (m.t === "profile") {
+      const p = (await this.ctx.storage.get("profiles")) || {};
+      if (who.color) {
+        p[who.color] = {
+          name: who.name,
+          elo: Math.min(3500, Math.max(100, Math.round(+m.elo) || 1200)),
+          fide: Math.min(3000, Math.max(0, Math.round(+m.fide) || 0)),
+          av: /^data:image\/jpeg;base64,[\w+\/=]+$/.test(m.av) ? m.av : "",
+        };
+        await this.ctx.storage.put("profiles", p);
+      }
+      for (const s of this.ctx.getWebSockets()) s.send(JSON.stringify({ t: "players", p }));
+      return;
+    }
     if (m.t === "chat") {
       const out = JSON.stringify({ t: "chat", name: who.name, text: String(m.text).slice(0, 200) });
       for (const s of this.ctx.getWebSockets()) s.send(out);
