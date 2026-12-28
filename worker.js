@@ -7,6 +7,12 @@ const json = (d, s = 200) => Response.json(d, { status: s });
 
 export default {
   async fetch(req, env) {
+    try { return await handle(req, env); }
+    catch (e) { console.log(e.message); return Response.json({ error: "server" }, { status: 502 }); }
+  },
+};
+
+const handle = async (req, env) => {
     const url = new URL(req.url);
     const path = url.pathname;
     if (path === "/ws") {
@@ -16,11 +22,18 @@ export default {
       return env.ROOMS.get(env.ROOMS.idFromName(room)).fetch(req);
     }
     if (path === "/coins" && req.method === "POST") {
-      const { token, gift, code, to, amount } = await req.json().catch(() => ({}));
+      const { token, gift, code, to, amount, play, nick, sendGift } = await req.json().catch(() => ({}));
       const me = await fetch("https://api.minepi.com/v2/me", { headers: { Authorization: `Bearer ${token}` } });
       if (!me.ok) return json({ error: "login" }, 401);
       const { uid, username } = await me.json();
       if (username) await wallet(env, "name:" + username.toLowerCase(), { setUid: uid });
+      if (sendGift !== undefined) {
+        const friend = await (await wallet(env, "name:" + String(to).trim().toLowerCase(), { lookup: true })).json();
+        if (!friend.uid || friend.uid === uid) return json({ error: "friend not found" }, 400);
+        const sent = await wallet(env, uid, { take: sendGift });
+        if (sent.ok) await wallet(env, friend.uid, { receive: sendGift });
+        return sent;
+      }
       if (to !== undefined) {
         const n = Math.floor(+amount);
         const friend = await (await wallet(env, "name:" + String(to).trim().toLowerCase(), { lookup: true })).json();
@@ -31,7 +44,7 @@ export default {
       }
       const secret = env.ACCESS_CODE || "";
       if (code !== undefined && !(secret && String(code).trim() === secret)) return json({ error: "code" }, 403);
-      return wallet(env, uid, { gift, grant: code !== undefined });
+      return wallet(env, uid, { gift, grant: code !== undefined, play: play === true, nick });
     }
     if (req.method === "GET" && path === "/online")
       return new Response(online, { headers: { "content-type": "text/html; charset=utf-8" } });
@@ -64,7 +77,6 @@ export default {
     const done = step === "complete" && (r.ok || p.status?.developer_completed);
     if (done && p.metadata.item === "coins") await wallet(env, p.user_uid, { paymentId });
     return json(out, done ? 200 : r.status);
-  },
 };
 
 const wallet = (env, uid, body) =>
@@ -76,13 +88,21 @@ export class Room {
 
   async fetch(req) {
     if (new URL(req.url).pathname === "/wallet") {
-      const { paymentId, gift, grant, setUid, lookup, spend, add } = await req.json();
+      const { paymentId, gift, grant, setUid, lookup, spend, add, play, nick, take, receive } = await req.json();
       if (setUid) await this.ctx.storage.put("uid", setUid);
       if (setUid || lookup) return json({ uid: await this.ctx.storage.get("uid") });
       const w = (await this.ctx.storage.get("wallet")) || { coins: 0, gifts: [], paid: [] };
       if (paymentId && !w.paid.includes(paymentId)) { w.coins += 30; w.paid.push(paymentId); }
       if (spend) { if (w.coins < spend) return json({ error: "no coins" }, 400); w.coins -= spend; }
       if (add) w.coins += add;
+      if (take !== undefined) { const i = w.gifts.indexOf(take); if (i < 0) return json({ error: "no gift" }, 400); w.gifts.splice(i, 1); }
+      if (Number.isInteger(receive) && receive >= 0 && receive < 30) w.gifts.push(receive);
+      if (nick && !w.nick) w.nick = String(nick).slice(0, 20);
+      if (play && !w.vip) {
+        if (!w.freeUsed) w.freeUsed = true;
+        else if (w.coins >= 3) w.coins -= 3;
+        else return json({ error: "no coins" }, 402);
+      }
       if (grant && !w.vip) { w.coins += 1000; w.vip = true; }
       if (Number.isInteger(gift) && gift >= 0 && gift < 30) {
         const price = (gift + 1) * 3;
@@ -90,7 +110,7 @@ export class Room {
         w.coins -= price; w.gifts.push(gift);
       }
       await this.ctx.storage.put("wallet", w);
-      return json({ coins: w.coins, gifts: w.gifts, pro: !!w.vip || w.paid.length > 0 });
+      return json({ coins: w.coins, gifts: w.gifts, nick: w.nick || "", pro: !!w.vip || w.paid.length > 0 });
     }
     const q = new URL(req.url).searchParams;
     const pid = (q.get("pid") || "").slice(0, 40);
