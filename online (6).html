@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DarkWeb Arena | Online chess</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:Tahoma,sans-serif}
+body{background:#0f3d2e;color:#f4f0ff;padding:14px;max-width:460px;margin:auto;line-height:1.6}
+button,input{border:0;border-radius:8px;padding:10px;font-size:1rem}
+button{background:#ffc247;color:#1c1440;font-weight:bold}
+a{color:#ffc247}
+.row{display:flex;gap:8px;margin:8px 0}.row input{flex:1;min-width:0}
+#board{display:grid;grid-template-columns:repeat(8,1fr);direction:ltr}
+#board button{aspect-ratio:1;padding:0;border-radius:0;font-size:min(9vw,40px);line-height:1;background-color:#4f8a5b}
+#board button.l{background-color:#e8f0d8}#board button.s{background-color:#ffc247}
+#board button.w{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000}#board button.b{color:#111}
+#log{height:130px;overflow:auto;background:#0a2a20;border-radius:8px;padding:8px;margin-top:8px}
+#board.blue button{background-color:#5b7fb5}#board.blue button.l{background-color:#e3ebf7}#board.brown button{background-color:#9c6b3f}#board.brown button.l{background-color:#f0d9b5}#board button.s{background-color:#ffc247!important}
+#board button{background-size:92%;background-position:center;background-repeat:no-repeat}
+</style>
+</head>
+<body>
+<a href="/">← Games</a>
+<h2>♞ Online chess</h2>
+<div class="row"><input id="name" placeholder="Your name" maxlength="20"></div>
+<div class="row"><input id="room" placeholder="Room code" maxlength="12"><button id="join">Join</button></div>
+<div id="pl" style="display:flex;justify-content:space-between;gap:8px"></div>
+<p id="st">Type a code and share it with your friend</p>
+<div class="row"><select id="bc"><option value="brown">Brown board 🟫</option><option value="blue">Blue board 🟦</option></select></div>
+<div id="board"></div>
+<div class="row"><button id="new">New game</button></div>
+<div id="log"></div>
+<div id="emo" class="row" style="flex-wrap:wrap"></div>
+<div class="row"><input id="text" placeholder="Message" maxlength="200"><button id="send">Send</button></div>
+<script>
+const $=id=>document.getElementById(id), G={p:'♟',n:'♞',b:'♝',r:'♜',q:'♛',k:'♚'};
+let ws, game=new Chess(), me='', sel=null;
+let pid;try{pid=localStorage.getItem('pid')}catch(e){}
+if(!pid){pid=Math.random().toString(36).slice(2);try{localStorage.setItem('pid',pid)}catch(e){}}
+const get=k=>{try{return localStorage.getItem(k)}catch(e){return null}}, put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let players={}, room='';
+function showPlayers(){const box=$('pl');box.innerHTML='';['w','b'].forEach(c=>{const p=players[c],d=document.createElement('div');d.style.textAlign='center';
+ if(p&&p.av){const i=document.createElement('img');i.src=p.av;i.style.cssText='width:48px;height:48px;border-radius:50%';d.appendChild(i)}
+ const t=document.createElement('div');t.textContent=(c==='w'?'♔ ':'♚ ')+(p?p.name+' • Elo '+p.elo+(p.fide?' • FIDE '+p.fide:''):'Waiting for player');d.appendChild(t);box.appendChild(d)})}
+function rate(){
+ const o=players[me==='w'?'b':'w'];if((me!=='w'&&me!=='b')||!o||!game.game_over())return;
+ const key=room+':'+game.history().join();if(get('last')===key)return;put('last',key);
+ const r=game.in_checkmate()?(game.turn()===me?0:1):.5, mine=+get('elo')||1200;
+ put('elo',Math.round(mine+32*(r-1/(1+10**((o.elo-mine)/400)))));
+}
+function draw(){
+ const box=$('board');box.innerHTML='';
+ const rows=game.board().map((r,i)=>r.map((p,f)=>({p,sq:'abcdefgh'[f]+(8-i),light:(i+f)%2===0})));
+ let cells=rows.flat();if(me==='b')cells.reverse();
+ cells.forEach(c=>{const b=document.createElement('button');if(c.p)b.style.backgroundImage='url(https://cdn.jsdelivr.net/gh/oakmac/chessboardjs@v1.0.0/website/img/chesspieces/wikipedia/'+c.p.color+c.p.type.toUpperCase()+'.png)';b.className=(c.light?'l ':'')+(c.p?c.p.color:'')+(c.sq===sel?' s':'');b.onclick=()=>tap(c.sq);box.appendChild(b)});
+}
+function status(){
+ if(!ws||ws.readyState!==1)return;
+ const who=me==='w'?'You are White':me==='b'?'You are Black':'Spectator';
+ $('st').textContent=who+' • '+(game.in_checkmate()?'Checkmate':game.game_over()?'Draw':game.turn()===me?'Your turn':'Opponent’s turn');
+}
+function tap(sq){
+ if(!ws||ws.readyState!==1||game.turn()!==me)return;
+ if(sel&&game.move({from:sel,to:sq,promotion:'q'})){ws.send(JSON.stringify({t:'move',from:sel,to:sq,n:game.history().length-1}));sel=null}
+ else{const p=game.get(sq);sel=p&&p.color===me?sq:null}
+ draw();status();
+}
+let ac, seen=0;
+function tone(f,d,type,at){if(!ac)return;const o=ac.createOscillator(),v=ac.createGain(),t=ac.currentTime+(at||0);o.type=type;o.frequency.value=f;v.gain.setValueAtTime(.35,t);v.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(v);v.connect(ac.destination);o.start(t);o.stop(t+d)}
+function knock(){tone(180,.09,'triangle');tone(420,.04,'square')}
+function board(v){$('board').className=('')+v;$('bc').value=v;try{localStorage.setItem('bc',v)}catch(e){}}
+$('bc').onchange=e=>board(e.target.value);
+let bc='brown';try{bc=localStorage.getItem('bc')||bc}catch(e){}
+board(bc);
+function line(t){const d=document.createElement('div');d.textContent=t;$('log').appendChild(d);$('log').scrollTop=1e6}
+$('join').onclick=()=>{
+ room=$('room').value.trim().toLowerCase();
+ if(!/^[a-z0-9]{3,12}$/.test(room))return $('st').textContent='Code: 3 to 12 letters or digits';
+ ac=ac||new(window.AudioContext||window.webkitAudioContext)();[392,523,659].forEach((f,i)=>tone(f,.4,'sine',i*.18));seen=-1;
+ if(ws){ws.onclose=null;ws.close()}
+ $('log').innerHTML='';players={};
+ ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?'+new URLSearchParams({room,pid,name:$('name').value||'Player'}));
+ ws.onopen=()=>ws.send(JSON.stringify({t:'profile',elo:+get('elo')||1200,fide:get('fide')||'',av:get('av')||''}));
+ ws.onmessage=e=>{
+  const m=JSON.parse(e.data);
+  if(m.t==='players'){players=m.p;return showPlayers()}
+  if(m.t==='chat')return line(m.name+': '+m.text);
+  me=m.you;game=new Chess();m.moves.forEach(x=>game.move({from:x.from,to:x.to,promotion:'q'}));if(seen>=0&&m.moves.length>seen)knock();seen=m.moves.length;sel=null;draw();status();rate();
+ };
+ ws.onclose=()=>$('st').textContent='Disconnected, press Join again';
+};
+$('send').onclick=()=>{const text=$('text').value.trim();if(text&&ws&&ws.readyState===1){ws.send(JSON.stringify({t:'chat',text}));$('text').value=''}};
+$('new').onclick=()=>{if(ws&&ws.readyState===1&&(me==='w'||me==='b'))ws.send(JSON.stringify({t:'new'}))};
+draw();
+['😀','😂','😎','🤔','😮','😢','👏','👍','🔥','🏆','♟️','❤️'].forEach(e=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>$('text').value+=e;$('emo').appendChild(b)});
+if(window!==window.top)document.querySelector('a').hidden=true;
+</script>
+</body>
+</html>
