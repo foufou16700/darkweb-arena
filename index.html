@@ -337,7 +337,8 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)theme.pause
 $('grid').className=$('bc').value;setLang('en');reset();
 </script><style>#wel>div{width:min(100vw,56.25vh)!important;max-width:none!important}#yw{position:absolute;left:12%;right:12%;top:70%;text-align:center;padding:8px;border:2px solid #ffd45e;border-radius:12px;background:#0b1730e6;color:#ffd45e;font:bold 1.25rem Georgia,serif;pointer-events:none;animation:yw .8s .8s both}@keyframes yw{from{opacity:0;transform:scale(.3)}}#ref{position:fixed;right:8px;top:62px;z-index:8;font-size:1.3rem}#hp.zm{width:180%!important;max-width:none}.pg.img{overflow:auto}</style>
 <style>#grid .pc{filter:grayscale(1) brightness(1.05)}#grid.brown button{background-color:#9e6637}#grid.brown button.l{background-color:#f1ddba}#frame:has(#grid.brown){background:#8d5a30;border-color:#b98457}#frame:has(#grid.brown) .fl{color:#f1ddba}</style>
-<button id="ref" aria-label="Share">➦</button>
-<script>$('ref').onclick=()=>$('share').click();document.addEventListener('click',e=>{if(e.target.id==='hp')e.target.classList.toggle('zm')});</script>
+
+<script>const sh=document.createElement('button');sh.textContent='↗️ Share';sh.onclick=()=>{$('menu').style.display='none';$('share').click()};$('menu').appendChild(sh);document.addEventListener('click',e=>{if(e.target.id==='hp')e.target.classList.toggle('zm')});</script>
 <style>body #ref{position:fixed;display:block;top:62px;right:8px;z-index:20;width:44px;height:44px;background:#ffd45e;color:#07101f;border-radius:10px;font-size:1.5rem;padding:0}body:has(.pg.img.on){padding:0 0 64px}body div.pg.img.on{padding:0;margin:0;max-width:none}body div.pg.img>img#hp:not(.zm){width:100vw;max-width:none;height:calc(100vh - 64px);height:calc(100dvh - 64px);object-fit:fill;border-radius:0}</style>
+<script>/* no thunder */{const st=window.setTimeout.bind(window);window.setTimeout=(f,...a)=>typeof f==='function'&&f.name==='thunder'?0:st(f,...a)}</script>
 </body></html>
